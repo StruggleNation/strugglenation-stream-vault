@@ -1,0 +1,59 @@
+name: Refresh and publish Stream Vault
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 11 * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: stream-vault-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Check refresh configuration
+        id: check
+        run: |
+          if [ -n "$GOOGLE_SERVICE_ACCOUNT_JSON" ] && [ -n "$GOOGLE_SHEET_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Refresh is not configured. Existing site will remain unchanged."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.ready == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        if: steps.check.outputs.ready == 'true'
+        run: pip install 'openpyxl>=3.1,<4' 'google-auth>=2,<3' 'requests>=2,<3'
+      - name: Generate validated archive
+        if: steps.check.outputs.ready == 'true'
+        run: python .github/scripts/refresh.py
+      - uses: actions/configure-pages@v5
+        if: steps.check.outputs.ready == 'true'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.check.outputs.ready == 'true'
+        with:
+          path: _site
+  deploy:
+    needs: build
+    if: needs.build.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish refreshed archive
+        id: deployment
+        uses: actions/deploy-pages@v4
